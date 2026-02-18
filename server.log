@@ -1,0 +1,10 @@
+
+> whack-cube-multiplayer@1.0.0 start
+> node server.js
+
+🎮 Multiplayer server running on http://localhost:3000
+🌐 Network: http://192.168.68.103:3000
+Client connected: yHgYKo9n7SIi5K2vAAAB
+Join attempt: Player -> 6ox3ol, sessions: []
+Session 6ox3ol not found!
+Client connected: _CKC4acJw_WFlDjkAAAD

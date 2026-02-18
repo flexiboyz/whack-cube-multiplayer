@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Whack-a-Cube Lobby 🔨</title>
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            color: white;
+        }
+        .container {
+            background: rgba(255,255,255,0.1);
+            backdrop-filter: blur(10px);
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+            text-align: center;
+            max-width: 500px;
+            width: 90%;
+        }
+        h1 {
+            font-size: 48px;
+            margin: 0 0 10px 0;
+        }
+        p {
+            opacity: 0.9;
+            margin: 0 0 30px 0;
+        }
+        input {
+            width: 100%;
+            padding: 15px;
+            font-size: 18px;
+            border: none;
+            border-radius: 10px;
+            margin-bottom: 15px;
+            box-sizing: border-box;
+        }
+        button {
+            width: 100%;
+            padding: 15px;
+            font-size: 20px;
+            font-weight: bold;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            margin-bottom: 10px;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+        }
+        .create-btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        .join-btn {
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+        }
+        .divider {
+            margin: 20px 0;
+            opacity: 0.5;
+        }
+        .error {
+            background: rgba(255,0,0,0.2);
+            padding: 10px;
+            border-radius: 5px;
+            margin-top: 10px;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔨 Whack-a-Cube</h1>
+        <p>Multiplayer Edition</p>
+        
+        <input type="text" id="playerName" placeholder="Your name (optional)" maxlength="20">
+        
+        <button class="create-btn" onclick="createSession()">
+            🎮 Create New Game
+        </button>
+        
+        <div class="divider">OR</div>
+        
+        <input type="text" id="sessionId" placeholder="Enter session code" maxlength="6" style="text-transform: uppercase;">
+        <button class="join-btn" onclick="joinSession()">
+            🚪 Join Game
+        </button>
+        
+        <div id="error" class="error"></div>
+    </div>
+    
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        
+        function createSession() {
+            const playerName = document.getElementById('playerName').value.trim() || 'Player';
+            localStorage.setItem('playerName', playerName);
+            socket.emit('createSession', playerName);
+        }
+        
+        function joinSession() {
+            const sessionId = document.getElementById('sessionId').value.trim().toLowerCase();
+            const playerName = document.getElementById('playerName').value.trim() || 'Player';
+            
+            if (!sessionId) {
+                showError('Please enter a session code');
+                return;
+            }
+            
+            localStorage.setItem('playerName', playerName);
+            socket.emit('joinSession', { sessionId, playerName });
+        }
+        
+        function showError(message) {
+            const errorDiv = document.getElementById('error');
+            errorDiv.textContent = message;
+            errorDiv.style.display = 'block';
+            setTimeout(() => {
+                errorDiv.style.display = 'none';
+            }, 3000);
+        }
+        
+        // Handle session created
+        socket.on('sessionCreated', ({ sessionId }) => {
+            window.location.href = `/game.html?session=${sessionId}`;
+        });
+        
+        // Handle session joined
+        socket.on('sessionJoined', ({ sessionId }) => {
+            window.location.href = `/game.html?session=${sessionId}`;
+        });
+        
+        // Handle errors
+        socket.on('error', ({ message }) => {
+            showError(message);
+        });
+        
+        // Enter key support
+        document.getElementById('sessionId').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') joinSession();
+        });
+        
+        document.getElementById('playerName').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') createSession();
+        });
+    </script>
+</body>
+</html>

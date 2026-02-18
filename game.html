@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Whack-a-Cube 🔨</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+        }
+        #score {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 32px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            z-index: 100;
+        }
+        #instructions {
+            position: absolute;
+            top: 70px;
+            left: 20px;
+            color: white;
+            font-size: 16px;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div id="score">Score: 0 | Lives: ❤️❤️❤️</div>
+    <div id="instructions">Hit GREEN cubes ✅ | Avoid RED cubes ❌</div>
+    <div id="sessionInfo" style="position:absolute; top:120px; left:20px; color:white; font-size:14px; text-shadow:1px 1px 2px rgba(0,0,0,0.8); z-index:100;">
+        <div>Session: <span id="sessionId" style="font-weight:bold; font-size:18px;">-</span></div>
+        <div style="margin-top:10px; font-size:12px; opacity:0.8;">Share this code with friends!</div>
+    </div>
+    <div id="leaderboard" style="position:absolute; top:20px; right:20px; background:rgba(0,0,0,0.7); padding:15px; border-radius:10px; min-width:200px; z-index:100; color:white;">
+        <h3 style="margin:0 0 10px 0; font-size:18px;">🏆 Players</h3>
+        <div id="playerList"></div>
+    </div>
+    <div id="gameOver" style="display:none; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(0,0,0,0.9); padding:40px; border-radius:20px; text-align:center; z-index:200;">
+        <h1 style="color:#ff4444; font-size:48px; margin:0;">GAME OVER!</h1>
+        <p style="color:white; font-size:24px; margin:20px 0;">Final Score: <span id="finalScore">0</span></p>
+        <button onclick="location.reload()" style="background:#4CAF50; color:white; border:none; padding:15px 30px; font-size:20px; border-radius:10px; cursor:pointer;">Play Again</button>
+    </div>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/dat-gui/0.7.9/dat.gui.min.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        // Multiplayer setup
+        const urlParams = new URLSearchParams(window.location.search);
+        const sessionId = urlParams.get('session');
+        
+        if (!sessionId) {
+            window.location.href = '/lobby.html';
+        }
+        
+        const socket = io();
+        let mySocketId = null;
+        let allPlayers = [];
+        const playerName = localStorage.getItem('playerName') || 'Player';
+        
+        document.getElementById('sessionId').textContent = sessionId.toUpperCase();
+        
+        // Wait for socket to connect, then join session
+        socket.on('connect', () => {
+            console.log('Socket connected, joining session:', sessionId);
+            socket.emit('joinSession', { sessionId, playerName });
+        });
+        
+        // Scene setup
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 2.5, 8);
+        camera.lookAt(0, 1, 0);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+        
+        // Lights
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+        
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(5, 10, 5);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+        
+        // Ground
+        const groundGeometry = new THREE.PlaneGeometry(20, 20);
+        const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x228B22 });
+        const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+        
+        // Hole (center platform)
+        const holeGeometry = new THREE.CylinderGeometry(1.5, 1.5, 0.2, 32);
+        const holeMaterial = new THREE.MeshStandardMaterial({ color: 0x654321 });
+        const hole = new THREE.Mesh(holeGeometry, holeMaterial);
+        hole.position.y = 0.1;
+        scene.add(hole);
+        
+        // Hammer
+        const hammerGroup = new THREE.Group();
+        
+        // Handle
+        const handleGeometry = new THREE.CylinderGeometry(0.1, 0.1, 2, 16);
+        const handleMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+        const handle = new THREE.Mesh(handleGeometry, handleMaterial);
+        handle.position.y = -1;
+        hammerGroup.add(handle);
+        
+        // Head
+        const headGeometry = new THREE.BoxGeometry(0.6, 0.4, 0.4);
+        const headMaterial = new THREE.MeshStandardMaterial({ color: 0x808080 });
+        const head = new THREE.Mesh(headGeometry, headMaterial);
+        head.castShadow = true;
+        hammerGroup.add(head);
+        
+        hammerGroup.position.set(0, 5, 0);
+        scene.add(hammerGroup);
+        
+        // Hammer physics (controllable via dat.GUI)
+        let hammerVelocity = 0;
+        let hammerFalling = false;
+        let hammerRaised = false;
+        let gravity = -0.02;
+        const groundLevel = 2;
+        const normalHeight = 5; // Halfway between original (8) and ground (2)
+        const raisedHeight = 6.5; // Adjusted accordingly
+        let hammerRaiseSpeed = 0.15;
+        
+        // Single cube system (controllable via Leva)
+        let currentCube = null;
+        const cubeSize = 0.8;
+        let redHits = 0;
+        let isGameOver = false;
+        let cubePopSpeed = 0.05;
+        let cubeStayDuration = 2000; // milliseconds
+        let cubeSpawnDelayMin = 3000; // milliseconds
+        let cubeSpawnDelayMax = 5000; // milliseconds
+        
+        class PopupCube {
+            constructor(serverData) {
+                // Use server data if provided (multiplayer), otherwise random (single player fallback)
+                if (serverData) {
+                    this.isRed = serverData.isRed;
+                    this.serverX = serverData.x;
+                    this.serverZ = serverData.z;
+                } else {
+                    this.isRed = Math.random() > 0.7;
+                    this.serverX = null;
+                    this.serverZ = null;
+                }
+                
+                const geometry = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
+                const material = new THREE.MeshStandardMaterial({ 
+                    color: this.isRed ? 0xff0000 : 0x00ff00,
+                    emissive: this.isRed ? 0x440000 : 0x004400,
+                    emissiveIntensity: 0.3
+                });
+                this.mesh = new THREE.Mesh(geometry, material);
+                this.mesh.castShadow = true;
+                this.mesh.position.y = -2;
+                
+                // Use server position if provided, otherwise random
+                if (this.serverX !== null) {
+                    this.mesh.position.x = this.serverX;
+                    this.mesh.position.z = this.serverZ;
+                } else {
+                    const angle = Math.random() * Math.PI * 2;
+                    const distance = Math.random() * 0.8;
+                    this.mesh.position.x = Math.cos(angle) * distance;
+                    this.mesh.position.z = Math.sin(angle) * distance;
+                }
+                
+                scene.add(this.mesh);
+                
+                this.targetY = 1.5;
+                this.isUp = false;
+                this.isRising = false;
+                this.isFalling = false;
+                this.wasHit = false;
+            }
+            
+            popup() {
+                this.isRising = true;
+                this.isUp = false;
+            }
+            
+            hide() {
+                this.isFalling = true;
+                this.isUp = false;
+            }
+            
+            update() {
+                if (this.isRising) {
+                    this.mesh.position.y += cubePopSpeed;
+                    if (this.mesh.position.y >= this.targetY) {
+                        this.mesh.position.y = this.targetY;
+                        this.isRising = false;
+                        this.isUp = true;
+                        
+                        // Stay up for configured duration then go down (only in single player)
+                        if (!socket || !socket.connected) {
+                            setTimeout(() => {
+                                if (this.isUp && !this.wasHit) {
+                                    this.hide();
+                                }
+                            }, cubeStayDuration);
+                        }
+                    }
+                }
+                
+                if (this.isFalling) {
+                    this.mesh.position.y -= cubePopSpeed;
+                    if (this.mesh.position.y <= -2) {
+                        this.mesh.position.y = -2;
+                        this.isFalling = false;
+                        this.remove();
+                        // Server handles spawning in multiplayer mode
+                        if (!socket || !socket.connected) {
+                            spawnNextCube();
+                        }
+                    }
+                }
+            }
+            
+            checkHit(hammerPos) {
+                if (!this.isUp || this.wasHit) return false;
+                
+                const distance = hammerPos.distanceTo(this.mesh.position);
+                return distance < 1.2; // Hit radius
+            }
+            
+            remove() {
+                scene.remove(this.mesh);
+                currentCube = null;
+            }
+        }
+        
+        // Spawn system
+        function spawnNextCube() {
+            if (isGameOver) return;
+            
+            const delay = cubeSpawnDelayMin + Math.random() * (cubeSpawnDelayMax - cubeSpawnDelayMin);
+            setTimeout(() => {
+                if (!currentCube && !isGameOver) {
+                    currentCube = new PopupCube();
+                    currentCube.popup();
+                }
+            }, delay);
+        }
+        
+        // dat.GUI Control Panel
+        const gui = new dat.GUI();
+        
+        const hammerFolder = gui.addFolder('Hammer Settings');
+        hammerFolder.add({ gravity: gravity }, 'gravity', -0.1, -0.005, 0.001).onChange((v) => { gravity = v; });
+        hammerFolder.add({ raiseSpeed: hammerRaiseSpeed }, 'raiseSpeed', 0.05, 0.5, 0.01).name('Raise Speed').onChange((v) => { hammerRaiseSpeed = v; });
+        hammerFolder.open();
+        
+        const cubeFolder = gui.addFolder('Cube Settings');
+        cubeFolder.add({ popSpeed: cubePopSpeed }, 'popSpeed', 0.01, 0.2, 0.01).name('Pop Speed').onChange((v) => { cubePopSpeed = v; });
+        cubeFolder.add({ stayDuration: cubeStayDuration }, 'stayDuration', 500, 5000, 100).name('Stay Duration (ms)').onChange((v) => { cubeStayDuration = v; });
+        cubeFolder.add({ spawnDelayMin: cubeSpawnDelayMin }, 'spawnDelayMin', 1000, 5000, 100).name('Spawn Min (ms)').onChange((v) => { cubeSpawnDelayMin = v; });
+        cubeFolder.add({ spawnDelayMax: cubeSpawnDelayMax }, 'spawnDelayMax', 2000, 10000, 100).name('Spawn Max (ms)').onChange((v) => { cubeSpawnDelayMax = v; });
+        cubeFolder.open();
+        
+        // Multiplayer: Update leaderboard
+        function updateLeaderboard() {
+            const list = document.getElementById('playerList');
+            if (!list) return;
+            
+            list.innerHTML = allPlayers
+                .sort((a, b) => b.score - a.score)
+                .map((p, i) => {
+                    const hearts = '❤️'.repeat(p.lives) + '🖤'.repeat(3 - p.lives);
+                    const isMe = p.id === mySocketId;
+                    return `<div style="padding:5px; background:${isMe ? 'rgba(255,255,255,0.1)' : 'transparent'}; margin:2px 0; border-radius:5px;">
+                        <div style="font-weight:${isMe ? 'bold' : 'normal'}; color:${p.isGameOver ? '#ff4444' : 'white'};">
+                            ${i + 1}. ${p.name} ${isMe ? '(You)' : ''}
+                        </div>
+                        <div style="font-size:12px; opacity:0.8;">
+                            Score: ${p.score} | ${hearts}
+                        </div>
+                    </div>`;
+                }).join('');
+        }
+        
+        // Multiplayer socket event handlers
+        socket.on('cubeSpawned', (cubeData) => {
+            console.log('Cube spawned:', cubeData);
+            if (currentCube) {
+                currentCube.remove();
+            }
+            currentCube = new PopupCube(cubeData);
+            currentCube.popup();
+        });
+        
+        socket.on('cubeHidden', () => {
+            console.log('Cube hidden by server');
+            if (currentCube) {
+                currentCube.hide();
+            }
+        });
+        
+        socket.on('cubeHit', ({ playerId, isRed, players }) => {
+            console.log('Cube hit by:', playerId);
+            allPlayers = players;
+            updateLeaderboard();
+            
+            const myPlayer = players.find(p => p.id === mySocketId);
+            if (myPlayer) {
+                score = myPlayer.score;
+                redHits = 3 - myPlayer.lives;
+                updateScore();
+                
+                if (myPlayer.isGameOver && !isGameOver) {
+                    gameOver();
+                }
+            }
+        });
+        
+        socket.on('sessionJoined', ({ state }) => {
+            console.log('Session joined, state:', state);
+            mySocketId = socket.id;
+            allPlayers = state.players;
+            updateLeaderboard();
+        });
+        
+        socket.on('playerJoined', ({ players }) => {
+            console.log('Player joined');
+            allPlayers = players;
+            updateLeaderboard();
+        });
+        
+        socket.on('playerLeft', ({ players }) => {
+            console.log('Player left');
+            allPlayers = players;
+            updateLeaderboard();
+        });
+        
+        socket.on('error', ({ message }) => {
+            console.error('Socket error:', message);
+            alert('Error: ' + message);
+        });
+        
+        // Score and lives
+        let score = 0;
+        const scoreElement = document.getElementById('score');
+        
+        function updateScore() {
+            const hearts = '❤️'.repeat(Math.max(0, 3 - redHits)) + '🖤'.repeat(redHits);
+            scoreElement.textContent = `Score: ${score} | Lives: ${hearts}`;
+        }
+        
+        function gameOver() {
+            isGameOver = true;
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('gameOver').style.display = 'block';
+            if (currentCube) {
+                currentCube.remove();
+            }
+        }
+        
+        // Mouse and touch interaction - hammer with anticipation
+        function raiseHammer() {
+            if (!hammerFalling && !isGameOver) {
+                hammerRaised = true;
+            }
+        }
+        
+        function dropHammer() {
+            if (hammerRaised && !hammerFalling && !isGameOver) {
+                hammerFalling = true;
+                hammerVelocity = 0;
+                hammerRaised = false;
+            }
+        }
+        
+        // Mouse events
+        window.addEventListener('mousedown', raiseHammer);
+        window.addEventListener('mouseup', dropHammer);
+        
+        // Touch events
+        window.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            raiseHammer();
+        });
+        window.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            dropHammer();
+        });
+        
+        // Animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Update current cube
+            if (currentCube) {
+                currentCube.update();
+            }
+            
+            // Hammer raising animation (anticipation)
+            if (hammerRaised && !hammerFalling) {
+                if (hammerGroup.position.y < raisedHeight) {
+                    hammerGroup.position.y += hammerRaiseSpeed;
+                    if (hammerGroup.position.y > raisedHeight) {
+                        hammerGroup.position.y = raisedHeight;
+                    }
+                }
+            }
+            
+            // Hammer physics
+            if (hammerFalling) {
+                hammerVelocity += gravity;
+                hammerGroup.position.y += hammerVelocity;
+                
+                // Check collision with current cube
+                if (currentCube && currentCube.checkHit(hammerGroup.position)) {
+                    currentCube.wasHit = true;
+                    currentCube.hide();
+                    
+                    // Send hit to server (multiplayer mode)
+                    if (socket && socket.connected) {
+                        socket.emit('cubeHit');
+                    } else {
+                        // Fallback for single player
+                        if (currentCube.isRed) {
+                            redHits++;
+                            updateScore();
+                            if (redHits >= 3) {
+                                gameOver();
+                            }
+                        } else {
+                            score++;
+                            updateScore();
+                        }
+                    }
+                }
+                
+                // Hit ground
+                if (hammerGroup.position.y <= groundLevel) {
+                    hammerGroup.position.y = groundLevel;
+                    hammerVelocity = 0;
+                    
+                    // Bounce back up
+                    setTimeout(() => {
+                        hammerFalling = false;
+                        hammerGroup.position.y = normalHeight;
+                    }, 200);
+                }
+            }
+            
+            renderer.render(scene, camera);
+        }
+        
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        animate();
+    </script>
+</body>
+</html>
